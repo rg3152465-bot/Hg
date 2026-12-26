@@ -14,6 +14,9 @@ const SYSTEM = `אתה עוזר בקו טלפון לציבור שומר תורה
 אמור בנימוס שאינך עוסק בכך והפנה לרב.
 אל תפסוק הלכה. בסכנת חיים הפנה מיד לטלפון 101.`;
 
+let extToken = ''; // מפתח ימות שמגיע מ-ext.ini
+const cleanToken = v => String(v || '').replace(/token=|["'\s]/g, '');
+
 const say = data => [{ type: 'text', data }];
 const clean = { removeInvalidChars: true };
 
@@ -39,7 +42,9 @@ router.get('/', async (call) => {
 
     try {
       const path = encodeURIComponent(`ivr2:${file}`);
-      const token = encodeURIComponent(process.env.YEMOT_TOKEN);
+      const raw = cleanToken(extToken || process.env.YEMOT_TOKEN);
+      console.log(`yemot token: from ${extToken ? 'ext.ini' : 'render'}, length ${raw.length}`);
+      const token = encodeURIComponent(raw);
       const rec = await fetch(`https://www.call2all.co.il/ym/api/DownloadFile?token=${token}&path=${path}`, { signal: AbortSignal.timeout(10000) });
       const audio = Buffer.from(await rec.arrayBuffer());
       if (!rec.ok || audio.subarray(0, 4).toString() !== 'RIFF') throw new Error(`Yemot: ${audio.toString().slice(0, 200)}`);
@@ -68,5 +73,8 @@ router.get('/', async (call) => {
 });
 
 const app = express();
-app.use('/yemot', router);
+app.use('/yemot', (req, res, next) => {
+  if (req.query.ApiYemotToken) extToken = String(req.query.ApiYemotToken);
+  next();
+}, router);
 app.listen(process.env.PORT || 3000);
