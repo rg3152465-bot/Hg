@@ -25,10 +25,10 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  let prompt = 'שלום, אנא שאל את שאלתך';
+  let prompt = 'שלום, אמור את שאלתך ובסיום הקש סולמית';
 
   while (true) {
-    const question = await call.read(say(prompt), 'stt', clean);
+    const file = await call.read(say(prompt), 'record', { ...clean, no_confirm_menu: true, max_length: 30 });
 
     const key = `${call.phone}:${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}`;
     const count = usage.get(key) || 0;
@@ -37,26 +37,31 @@ router.get('/', async (call) => {
     }
     usage.set(key, count + 1);
 
-    history.push({ role: 'user', content: question });
     try {
+      const path = encodeURIComponent(`ivr2:${file}`);
+      const token = encodeURIComponent(process.env.YEMOT_TOKEN);
+      const rec = await fetch(`https://www.call2all.co.il/ym/api/DownloadFile?token=${token}&path=${path}`, { signal: AbortSignal.timeout(10000) });
+      const audio = Buffer.from(await rec.arrayBuffer());
+      if (!rec.ok || audio.subarray(0, 4).toString() !== 'RIFF') throw new Error(`Yemot: ${audio.toString().slice(0, 200)}`);
+      const question = { role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } }] };
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
         signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM }] },
-          contents: history.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }))
+          contents: [...history, question]
         })
       });
       if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
       const json = await res.json();
       const answer = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(' ').trim();
       if (!answer) throw new Error('empty answer');
-      history.push({ role: 'assistant', content: answer });
-      prompt = `${answer} לשאלה נוספת דבר עכשיו`;
+      history.push(question, { role: 'model', parts: [{ text: answer }] });
+      if (history.length > 6) history.splice(0, 2);
+      prompt = `${answer} לשאלה נוספת דבר ובסיום הקש סולמית`;
     } catch (err) {
       console.error(err);
-      history.pop();
       prompt = 'אירעה תקלה, אנא שאל שוב';
     }
   }
