@@ -9,23 +9,29 @@ const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || 20); // שאלות ביו�
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
 const SYSTEM = `אתה עוזר בקו טלפון לציבור שומר תורה ומצוות.
-ענה בעברית פשוטה, בשלושה משפטים לכל היותר, בלי סימנים מיוחדים ובלי רשימות.
-שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה,
-אמור בנימוס שאינך עוסק בכך והפנה לרב.
-אל תפסוק הלכה. בסכנת חיים הפנה מיד לטלפון 101.`;
+ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, עד ארבעה משפטים, בלי סימנים מיוחדים ובלי רשימות.
+ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. הפנה לרב רק כשנדרשת הכרעה הלכתית במקרה אישי.
+אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
+השאלה הוקלדה במקשי טלפון ועלולות להיות בה טעויות. אם אינה ברורה, בקש להקליד שוב.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+בסכנת חיים הפנה מיד לטלפון 101.`;
 
 // אם מודל עמוס או לא זמין, עוברים לבא בתור
 const MODELS = [...new Set([MODEL, 'gemini-flash-latest', 'gemini-3.6-flash', 'gemini-flash-lite-latest'])];
 
 async function askGemini(contents) {
   let lastError;
-  for (const model of MODELS) {
+  for (const [i, model] of [MODELS[0], ...MODELS].entries()) {
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
         signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents })
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: `${SYSTEM}\nהתאריך היום: ${new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}` }] },
+          contents,
+          ...(i === 0 ? { tools: [{ google_search: {} }] } : {}) // חיפוש, אם זמין במפתח
+        })
       });
       if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
       const json = await res.json();
