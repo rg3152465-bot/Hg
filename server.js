@@ -14,6 +14,33 @@ const SYSTEM = `אתה עוזר בקו טלפון לציבור שומר תורה
 אמור בנימוס שאינך עוסק בכך והפנה לרב.
 אל תפסוק הלכה. בסכנת חיים הפנה מיד לטלפון 101.`;
 
+// אם מודל עמוס או לא זמין, עוברים לבא בתור
+const MODELS = [...new Set([MODEL, 'gemini-flash-latest', 'gemini-3.6-flash', 'gemini-flash-lite-latest'])];
+
+async function askGemini(contents) {
+  let lastError;
+  for (const model of MODELS) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents })
+      });
+      if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
+      const json = await res.json();
+      const answer = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(' ').trim();
+      if (!answer) throw new Error('empty answer');
+      console.log(`answered by ${model}`);
+      return answer;
+    } catch (err) {
+      console.error(model, err.message);
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
 const say = data => [{ type: 'text', data }];
 const clean = { removeInvalidChars: true };
 
@@ -41,19 +68,7 @@ router.get('/', async (call) => {
 
     try {
       const question = { role: 'user', parts: [{ text: typed }] };
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-        signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM }] },
-          contents: [...history, question]
-        })
-      });
-      if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
-      const json = await res.json();
-      const answer = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(' ').trim();
-      if (!answer) throw new Error('empty answer');
+      const answer = await askGemini([...history, question]);
       history.push(question, { role: 'model', parts: [{ text: answer }] });
       if (history.length > 6) history.splice(0, 2);
       prompt = `${answer} לשאלה נוספת הקלד ובסיום הקש סולמית`;
