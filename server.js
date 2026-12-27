@@ -14,9 +14,6 @@ const SYSTEM = `אתה עוזר בקו טלפון לציבור שומר תורה
 אמור בנימוס שאינך עוסק בכך והפנה לרב.
 אל תפסוק הלכה. בסכנת חיים הפנה מיד לטלפון 101.`;
 
-let extToken = ''; // מפתח ימות שמגיע מ-ext.ini
-const cleanToken = v => String(v || '').replace(/token=|["'\s]/g, '');
-
 const say = data => [{ type: 'text', data }];
 const clean = { removeInvalidChars: true };
 
@@ -28,10 +25,12 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  let prompt = 'שלום, אמור את שאלתך ובסיום הקש סולמית';
+  let prompt = 'שלום, הקלד את שאלתך ובסיום הקש סולמית';
 
   while (true) {
-    const file = await call.read(say(prompt), 'record', { ...clean, no_confirm_menu: true, max_length: 30 });
+    const typed = await call.read(say(prompt), 'tap', {
+      ...clean, typing_playback_mode: 'HebrewKeyboard', max_digits: '', sec_wait: 15, block_asterisk_key: false
+    });
 
     const key = `${call.phone}:${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}`;
     const count = usage.get(key) || 0;
@@ -41,14 +40,7 @@ router.get('/', async (call) => {
     usage.set(key, count + 1);
 
     try {
-      const path = encodeURIComponent(`ivr2:${file}`);
-      const raw = cleanToken(extToken || process.env.YEMOT_TOKEN);
-      console.log(`yemot token: from ${extToken ? 'ext.ini' : 'render'}, length ${raw.length}`);
-      const token = encodeURIComponent(raw);
-      const rec = await fetch(`https://www.call2all.co.il/ym/api/DownloadFile?token=${token}&path=${path}`, { signal: AbortSignal.timeout(10000) });
-      const audio = Buffer.from(await rec.arrayBuffer());
-      if (!rec.ok || audio.subarray(0, 4).toString() !== 'RIFF') throw new Error(`Yemot: ${audio.toString().slice(0, 200)}`);
-      const question = { role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } }] };
+      const question = { role: 'user', parts: [{ text: typed }] };
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
@@ -64,7 +56,7 @@ router.get('/', async (call) => {
       if (!answer) throw new Error('empty answer');
       history.push(question, { role: 'model', parts: [{ text: answer }] });
       if (history.length > 6) history.splice(0, 2);
-      prompt = `${answer} לשאלה נוספת דבר ובסיום הקש סולמית`;
+      prompt = `${answer} לשאלה נוספת הקלד ובסיום הקש סולמית`;
     } catch (err) {
       console.error(err);
       prompt = 'אירעה תקלה, אנא שאל שוב';
@@ -73,8 +65,5 @@ router.get('/', async (call) => {
 });
 
 const app = express();
-app.use('/yemot', (req, res, next) => {
-  if (req.query.ApiYemotToken) extToken = String(req.query.ApiYemotToken);
-  next();
-}, router);
+app.use('/yemot', router);
 app.listen(process.env.PORT || 3000);
