@@ -9,10 +9,10 @@ const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || 20); // שאלות ביו�
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
 const SYSTEM = `אתה עוזר בקו טלפון לציבור שומר תורה ומצוות.
-ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, עד ארבעה משפטים, בלי סימנים מיוחדים ובלי רשימות.
+ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה ועד שנים עשר משפטים כשצריך הסבר, בלי סימנים מיוחדים ובלי רשימות.
 ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. הפנה לרב רק כשנדרשת הכרעה הלכתית במקרה אישי.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
-השאלה הוקלדה במקשי טלפון ועלולות להיות בה טעויות. אם אינה ברורה, בקש להקליד שוב.
+השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
 שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.`;
 
@@ -26,7 +26,7 @@ async function askGemini(contents) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(12000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: `${SYSTEM}\nהתאריך היום: ${new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}` }] },
           contents,
@@ -47,6 +47,17 @@ async function askGemini(contents) {
   throw lastError;
 }
 
+let extToken = ''; // מפתח או מספר:סיסמה של ימות, מגיע מ-ext.ini
+const yemotToken = () => String(extToken || process.env.YEMOT_TOKEN || '').replace(/token=|["'\s]/g, '');
+
+async function loadAudio(file) {
+  const url = `https://www.call2all.co.il/ym/api/DownloadFile?token=${encodeURIComponent(yemotToken())}&path=${encodeURIComponent(`ivr2:${file}`)}`;
+  const rec = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  const audio = Buffer.from(await rec.arrayBuffer());
+  if (!rec.ok || audio.subarray(0, 4).toString() !== 'RIFF') throw new Error(`Yemot (token length ${yemotToken().length}): ${audio.toString().slice(0, 200)}`);
+  return { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
+}
+
 const say = data => [{ type: 'text', data }];
 const clean = { removeInvalidChars: true };
 
@@ -58,12 +69,18 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  let prompt = 'שלום, הקלד את שאלתך ובסיום הקש סולמית';
+  const mode = await call.read(say('שלום. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
+    ...clean, max_digits: 1, digits_allowed: [1, 2], typing_playback_mode: 'No'
+  });
+  const speech = mode === '1';
+  let prompt = speech ? 'אמור את שאלתך ובסיום הקש סולמית' : 'הקלד את שאלתך ובסיום הקש סולמית';
 
   while (true) {
-    const typed = await call.read(say(prompt), 'tap', {
-      ...clean, typing_playback_mode: 'HebrewKeyboard', max_digits: '', sec_wait: 15, block_asterisk_key: false
-    });
+    const input = speech
+      ? await call.read(say(prompt), 'record', { ...clean, no_confirm_menu: true, max_length: 30 })
+      : await call.read(say(prompt), 'tap', {
+        ...clean, typing_playback_mode: 'HebrewKeyboard', max_digits: '', sec_wait: 15, block_asterisk_key: false
+      });
 
     const key = `${call.phone}:${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })}`;
     const count = usage.get(key) || 0;
@@ -73,11 +90,11 @@ router.get('/', async (call) => {
     usage.set(key, count + 1);
 
     try {
-      const question = { role: 'user', parts: [{ text: typed }] };
+      const question = { role: 'user', parts: [speech ? await loadAudio(input) : { text: input }] };
       const answer = await askGemini([...history, question]);
       history.push(question, { role: 'model', parts: [{ text: answer }] });
       if (history.length > 6) history.splice(0, 2);
-      prompt = `${answer} לשאלה נוספת הקלד ובסיום הקש סולמית`;
+      prompt = `${answer} לשאלה נוספת ${speech ? 'דבר' : 'הקלד'} ובסיום הקש סולמית`;
     } catch (err) {
       console.error(err);
       prompt = 'אירעה תקלה, אנא שאל שוב';
@@ -86,5 +103,8 @@ router.get('/', async (call) => {
 });
 
 const app = express();
-app.use('/yemot', router);
+app.use('/yemot', (req, res, next) => {
+  if (req.query.ApiYemotToken) extToken = String(req.query.ApiYemotToken);
+  next();
+}, router);
 app.listen(process.env.PORT || 3000);
