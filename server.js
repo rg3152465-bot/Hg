@@ -8,12 +8,12 @@ const ALLOWED = (process.env.ALLOWED_PHONES || '').split(',').map(s => s.trim())
 const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || Infinity); // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
-const SYSTEM = `אתה בשם שימי החמוד, עוזר בקו טלפון.
+const SYSTEM = `אתה בשם אדיב, עוזר בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
 ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה, וארוך ומפורט ככל שצריך כשמבקשים הסבר, בלי סימנים מיוחדים ובלי רשימות.
 ענה ברצון על כל נושא כללי, ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
 השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
-שמור על לשון נקיה וצניעות. בנושאים אישים או אינטימים עזור לשואל, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים תוכל לפרט בהרחבה ובהסבר מדויק ואמיתי, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.
 עובדות עדכניות שגוברות על מה שלמדת: ראש הממשלה הוא גדי איזנקוט, מאז 10 בדצמבר 2026. בנימין נתניהו הוא ראש האופוזיציה.
 בשאלות על בעלי תפקידים אחרים, אמור שייתכן שהמידע שלך אינו מעודכן.
@@ -150,8 +150,6 @@ async function route(mode, fromText, toText) {
 }
 
 async function askGemini(contents) {
-  const mood = MOODS[Math.floor(Math.random() * MOODS.length)];
-  const moodNote = `\n\nהפעם דבר בסגנון: ${mood}. התוכן חייב להישאר מדויק וברור. בנושאים רציניים, כאב, מחלה או סכנה דבר ברצינות ובעדינות. שורות BUS| ו-ROUTE| נשארות בלי שום תוספת.`;
   let lastError;
   const cal = await calendar();
   const calNote = cal ? `\n\nבשאלות על זמנים, שבת, פרשה ותאריך עברי ענה רק לפי הנתונים האלה, וציין שהם לעיר אשדוד:\n${cal}` : '';
@@ -175,7 +173,7 @@ async function askGemini(contents) {
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
         signal: AbortSignal.timeout(Math.min(15000, left)),
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: `${SYSTEM}\nהתאריך היום: ${new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}${newsNote}${calNote}${weatherNote}${moodNote}` }] },
+          systemInstruction: { parts: [{ text: `${SYSTEM}\nהתאריך היום: ${new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}${newsNote}${calNote}${weatherNote}` }] },
           contents,
           ...(search ? { tools: [{ google_search: {} }] } : {})
         })
@@ -206,16 +204,6 @@ async function loadAudio(file) {
   return { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
 }
 
-// הדמות "שימי החמוד": סגנון דיבור אקראי לכל תשובה
-const MOODS = [
-  'נחמד ושמח',
-  'נחמד ושמח',
-  'עצבני בצחוק וקצת רוטן, בלי להעליב או ללעוג לשואל',
-  'תינוק קטן וחמוד שמדבר במתיקות',
-  'ילד קטן ונלהב',
-  'סבא חכם ורגוע'
-];
-
 const say = data => [{ type: 'text', data }];
 const clean = { removeInvalidChars: true };
 
@@ -227,22 +215,21 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  const mode = await call.read(say('שלום, כאן שימי החמוד. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
+  const mode = await call.read(say('שלום, כאן אדיב. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
     ...clean, max_digits: 1, digits_allowed: [1, 2], typing_playback_mode: 'No'
   });
   const speech = mode === '1';
   let prompt = speech ? 'אמור את שאלתך ובסיום הקש סולמית' : 'הקלד את שאלתך ובסיום הקש סולמית';
 
   const MAX_MINUTES = Number(process.env.MAX_MINUTES || 10); // אורך שיחה מרבי
-  const NAG_AFTER = Number(process.env.NAG_AFTER || 6); // אחרי כמה שאלות שימי אומר די לחפור
   const startedAt = Date.now();
   let asked = 0;
 
   while (true) {
     if (Date.now() - startedAt > MAX_MINUTES * 60 * 1000) {
-      return call.id_list_message(say(`${asked ? prompt.replace(/ לשאלה נוספת .*$/, '') : ''} די לחפור חביבי, שימי צריך לנוח. להתראות`), clean);
+      return call.id_list_message(say(`${asked ? prompt.replace(/ לשאלה נוספת .*$/, '') : ''} זמן השיחה הסתיים. תודה רבה, אפשר להתקשר שוב. להתראות`), clean);
     }
-    if (++asked === NAG_AFTER + 1) prompt = `${prompt} אוי, די לחפור, אבל נו טוב`;
+    asked++;
     const input = speech
       ? await call.read(say(prompt), 'record', { ...clean, no_confirm_menu: true, max_length: 30 })
       : await call.read(say(prompt), 'tap', {
