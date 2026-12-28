@@ -8,12 +8,12 @@ const ALLOWED = (process.env.ALLOWED_PHONES || '').split(',').map(s => s.trim())
 const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || Infinity); // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
-const SYSTEM = `אתה בשם אדיב, עוזר בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
+const SYSTEM = `את שולי, עוזרת בקו טלפון. דברי על עצמך בלשון נקבה. דברי תמיד בנימוס, בחום ובאותו סגנון, והסבירי יפה, בסבלנות ובבהירות, צעד אחר צעד כשצריך. את יועצת טובה, מעשית ומכבדת בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
 ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה, וארוך ומפורט ככל שצריך כשמבקשים הסבר, בלי סימנים מיוחדים ובלי רשימות.
-ענה ברצון על כל נושא כללי, ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
+מותר לך לדבר על כל נושא כללי, כולל חדשות, פוליטיקה, מדע, היסטוריה, טכנולוגיה, בישול ופנאי. אל תסרבי בלי סיבה, ועני ברצון ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
 השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
-שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים תוכל לפרט בהרחבה ובהסבר מדויק ואמיתי, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים הסבר בהרחבה, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.
 עובדות עדכניות שגוברות על מה שלמדת: ראש הממשלה הוא גדי איזנקוט, מאז 10 בדצמבר 2026. בנימין נתניהו הוא ראש האופוזיציה.
 בשאלות על בעלי תפקידים אחרים, אמור שייתכן שהמידע שלך אינו מעודכן.
@@ -84,11 +84,13 @@ async function calendar() {
     return res.json();
   };
   try {
-    const [date, zmanim, shabbat] = await Promise.all([
-      get(`https://www.hebcal.com/converter?cfg=json&g2h=1&strict=1&date=${today}`),
+    const [zmanim, shabbat] = await Promise.all([
       get(`https://www.hebcal.com/zmanim?cfg=json&geonameid=${GEO}&date=${today}`),
       get(`https://www.hebcal.com/shabbat?cfg=json&geonameid=${GEO}&b=${CANDLES}&M=on`)
     ]);
+    // אחרי השקיעה התאריך העברי כבר של מחר
+    const gs = Date.now() > Date.parse(zmanim.times?.sunset) ? '&gs=on' : '';
+    const date = await get(`https://www.hebcal.com/converter?cfg=json&g2h=1&strict=1&date=${today}${gs}`);
     const clock = iso => String(iso).slice(11, 16);
     const names = { alotHaShachar: 'עלות השחר', sunrise: 'הנץ החמה', sofZmanShmaMGA: 'סוף זמן קריאת שמע מגן אברהם', sofZmanShma: 'סוף זמן קריאת שמע גרא', sofZmanTfilla: 'סוף זמן תפילה גרא', chatzot: 'חצות', minchaGedola: 'מנחה גדולה', sunset: 'שקיעה', tzeit7083deg: 'צאת הכוכבים שלושה כוכבים בינוניים', tzeit85deg: 'צאת הכוכבים שלושה כוכבים קטנים', tzeit72min: 'צאת הכוכבים לרבנו תם' };
     const times = Object.entries(names).filter(([k]) => zmanim.times?.[k]).map(([k, n]) => `${n} ${clock(zmanim.times[k])}`);
@@ -149,11 +151,23 @@ async function route(mode, fromText, toText) {
   return `מ${from.name} אל ${to.name}, ${meters(trip.distance)}, בערך ${Math.round(trip.duration / 60)} דקות. ${shown.join('. ')}${more}`;
 }
 
+// שומר תוצאה לכמה דקות, כדי לא לפנות לאתרים בכל שאלה
+function cached(fn, minutes = 5) {
+  let at = 0, value = '';
+  return async () => {
+    if (value && Date.now() - at < minutes * 60 * 1000) return value;
+    value = await fn();
+    at = Date.now();
+    return value;
+  };
+}
+const cachedCalendar = cached(calendar);
+const cachedWeather = cached(weather, 10);
+
 async function askGemini(contents) {
   let lastError;
-  const cal = await calendar();
+  const [cal, forecast] = await Promise.all([cachedCalendar(), cachedWeather()]);
   const calNote = cal ? `\n\nבשאלות על זמנים, שבת, פרשה ותאריך עברי ענה רק לפי הנתונים האלה, וציין שהם לעיר אשדוד:\n${cal}` : '';
-  const forecast = await weather();
   const weatherNote = forecast ? `\n\nבשאלות על מזג אוויר ענה לפי התחזית הזו, וציין שהיא לאשדוד:\n${forecast}` : '';
   const latest = headlines() && shuffled(headlines());
   const newsNote = latest
@@ -181,7 +195,7 @@ async function askGemini(contents) {
       if (!res.ok && search && [400, 403, 429].includes(res.status)) searchBlockedUntil = Date.now() + 60 * 60 * 1000;
       if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
       const json = await res.json();
-      const answer = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(' ').trim();
+      const answer = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
       if (!answer) throw new Error('empty answer');
       console.log(`answered by ${model}, search: ${search}`);
       return answer;
@@ -194,7 +208,7 @@ async function askGemini(contents) {
 }
 
 let extToken = ''; // מפתח או מספר:סיסמה של ימות, מגיע מ-ext.ini
-const yemotToken = () => String(extToken || process.env.YEMOT_TOKEN || '').replace(/token=|["'\s]/g, '');
+const yemotToken = () => String(process.env.YEMOT_TOKEN || extToken || '').replace(/token=|["'\s]/g, '');
 
 async function loadAudio(file) {
   const url = `https://www.call2all.co.il/ym/api/DownloadFile?token=${encodeURIComponent(yemotToken())}&path=${encodeURIComponent(`ivr2:${file}`)}`;
@@ -204,7 +218,15 @@ async function loadAudio(file) {
   return { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
 }
 
-const say = data => [{ type: 'text', data }];
+// ימות משתמשת בנקודה ובמקף כמפרידים, לכן ממירים אותם למילים לפני ההקראה
+const speakable = t => String(t)
+  .replace(/(\d{4})-(\d\d)-(\d\d)/g, '$3/$2/$1')
+  .replace(/(?<![\p{L}\d])-(\d)/gu, 'מינוס $1')
+  .replace(/(\d)\s*-\s*(\d)/g, '$1 עד $2')
+  .replace(/-/g, ' ')
+  .replace(/(\d)\.(?=\d)/g, '$1 נקודה ')
+  .replace(/\./g, ',');
+const say = data => [{ type: 'text', data: speakable(data) }];
 const clean = { removeInvalidChars: true };
 
 const router = YemotRouter({ printLog: true });
@@ -215,7 +237,7 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  const mode = await call.read(say('שלום, כאן אדיב. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
+  const mode = await call.read(say('שלום, כאן שולי. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
     ...clean, max_digits: 1, digits_allowed: [1, 2], typing_playback_mode: 'No'
   });
   const speech = mode === '1';
@@ -227,7 +249,7 @@ router.get('/', async (call) => {
 
   while (true) {
     if (Date.now() - startedAt > MAX_MINUTES * 60 * 1000) {
-      return call.id_list_message(say(`${asked ? prompt.replace(/ לשאלה נוספת .*$/, '') : ''} זמן השיחה הסתיים. תודה רבה, אפשר להתקשר שוב. להתראות`), clean);
+      return call.id_list_message(say(`${asked ? prompt : ''} זמן השיחה הסתיים. תודה רבה, אפשר להתקשר שוב. להתראות`), clean);
     }
     asked++;
     const input = speech
@@ -241,27 +263,34 @@ router.get('/', async (call) => {
     if (count >= DAILY_LIMIT) {
       return call.id_list_message(say('הגעת למכסה היומית, להתראות'), clean);
     }
-    usage.set(key, count + 1);
 
+    let stage = 'recording';
     try {
       const question = { role: 'user', parts: [speech ? await loadAudio(input) : { text: input }] };
+      stage = 'gemini';
       let answer = await askGemini([...history, question]);
+      stage = 'directions';
       const bus = answer.match(/BUS\|([^|\n]+)\|([^|\n]+)/);
       if (bus) answer = await buses(bus[1].trim(), bus[2].trim());
       const way = answer.match(/ROUTE\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)/);
       if (way) answer = await route(way[1].trim(), way[2].trim(), way[3].trim());
       history.push(question, { role: 'model', parts: [{ text: answer }] });
       if (history.length > 6) history.splice(0, 2);
+      usage.set(key, (usage.get(key) || 0) + 1); // נספר רק כשהתקבלה תשובה
       prompt = answer; // בלי הזמנה לשאלה נוספת, ישר מקליטים
     } catch (err) {
-      console.error(err);
+      console.error(`failed at ${stage}:`, err);
       prompt = 'אירעה תקלה, אנא שאל שוב';
     }
   }
 });
 
+// כתובת סודית: בלי LINK_KEY השרת לא עולה
+const LINK_KEY = process.env.LINK_KEY;
+if (!LINK_KEY) throw new Error('LINK_KEY is missing');
+
 const app = express();
-app.use('/yemot', (req, res, next) => {
+app.use(`/yemot/${LINK_KEY}`, (req, res, next) => {
   if (req.query.ApiYemotToken) extToken = String(req.query.ApiYemotToken);
   next();
 }, router);
