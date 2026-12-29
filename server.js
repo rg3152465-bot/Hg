@@ -8,12 +8,12 @@ const ALLOWED = (process.env.ALLOWED_PHONES || '').split(',').map(s => s.trim())
 const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || Infinity); // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
-const SYSTEM = `את בשם שולי, דברי בלשון נקבה עם קול של בחורה מודרנית עוזר בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
+const SYSTEM = `אתה בשם אדיב, עוזר בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
 ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה, וארוך ומפורט ככל שצריך כשמבקשים הסבר, בלי סימנים מיוחדים ובלי רשימות.
 ענה ברצון על כל נושא כללי, ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
 השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
-שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים הסבירי בהרחבה ובהבנה כל פרט, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.
 עובדות עדכניות שגוברות על מה שלמדת: ראש הממשלה הוא גדי איזנקוט, מאז 10 בדצמבר 2026. בנימין נתניהו הוא ראש האופוזיציה.
 בשאלות על בעלי תפקידים אחרים, אמור שייתכן שהמידע שלך אינו מעודכן.
@@ -196,12 +196,43 @@ async function askGemini(contents) {
 // מפתח ימות נשמר לכל שיחה בנפרד, לפי מה שהגיע מ-ext.ini באותה שיחה
 const tokens = new Map();
 
+// מחיקת הקלטות בימות. נמחקים רק קבצים ששמם מספר בלבד וסיומתם wav, כך ש-ext.ini נשמר
+async function yemot(action, params) {
+  const res = await fetch(`https://www.call2all.co.il/ym/api/${action}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(15000) });
+  const json = await res.json();
+  if (json.responseStatus !== 'OK') throw new Error(`${action}: ${json.responseStatus} ${json.message || ''}`);
+  return json;
+}
+
+const deleteFile = (token, path) => yemot('FileAction', { token, action: 'delete', what: path })
+  .catch(err => console.error('delete', path, err.message));
+
+let oldCleaned = false;
+
+// ניקוי חד פעמי (לכל הפעלה של השרת) של הקלטות ישנות באותה שלוחה, ברקע
+async function cleanOld(token, current) {
+  if (oldCleaned) return;
+  oldCleaned = true;
+  try {
+    const folder = current.slice(0, current.lastIndexOf('/'));
+    const dir = await yemot('GetIVR2Dir', { token, path: `ivr2:${folder || '/'}` });
+    const old = (dir.files || []).map(f => f.name).filter(n => /^\d+\.wav$/.test(n) && !current.endsWith(`/${n}`));
+    console.log(`cleanup: ${old.length} old recordings`);
+    for (const name of old) await deleteFile(token, `ivr2:${folder}/${name}`);
+    console.log('cleanup: done');
+  } catch (err) {
+    console.error('cleanup', err.message);
+    oldCleaned = false;
+  }
+}
+
 async function loadAudio(file, token) {
   if (file.includes('..')) throw new Error('bad file path');
   const url = `https://www.call2all.co.il/ym/api/DownloadFile?token=${encodeURIComponent(token)}&path=${encodeURIComponent(`ivr2:${file}`)}`;
   const rec = await fetch(url, { signal: AbortSignal.timeout(10000) });
   const audio = Buffer.from(await rec.arrayBuffer());
   if (!rec.ok || audio.subarray(0, 4).toString() !== 'RIFF') throw new Error(`Yemot (token length ${token.length}): ${audio.toString().slice(0, 200)}`);
+  deleteFile(token, `ivr2:${file}`).then(() => cleanOld(token, file));
   return { inlineData: { mimeType: 'audio/wav', data: audio.toString('base64') } };
 }
 
