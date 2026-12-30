@@ -8,16 +8,17 @@ const ALLOWED = (process.env.ALLOWED_PHONES || '').split(',').map(s => s.trim())
 const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || Infinity); // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
-const SYSTEM = `אתה בשם אדיב, עוזר בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
+const SYSTEM = `את בשם עדינה דברי בקול של בחורה צעירה, עוזרת בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
 ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה, וארוך ומפורט ככל שצריך כשמבקשים הסבר, בלי סימנים מיוחדים ובלי רשימות.
 ענה ברצון על כל נושא כללי, ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
 השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
-שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים הסבר בהרחבה ובדיוק , ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.
+מספרי חירום: מגן דוד אדום 101, איחוד הצלה 1221, משטרה 100, כבאות והצלה 102, פיקוד העורף 104.
 עובדות עדכניות שגוברות על מה שלמדת: ראש הממשלה הוא גדי איזנקוט, מאז 10 בדצמבר 2026. בנימין נתניהו הוא ראש האופוזיציה.
 בשאלות על בעלי תפקידים אחרים, אמור שייתכן שהמידע שלך אינו מעודכן.
-כשנשאלים על צאת הכוכבים או צאת הצום, אמור את כל השיטות שבנתונים, כל אחת בשמה. לעולם אל תחשב או תנחש זמן שאינו בנתונים.
+כשנשאלים על צאת הכוכבים או צאת הצום, אמור את צאת הכוכבים ואת רבנו תם שבנתונים, כל אחד בשמו. לעולם אל תחשב או תנחש זמן שאינו בנתונים.
 אם מבקשים הנחיות דרך ברכב או ברגל, החזר רק שורה אחת בצורה ROUTE|רכב או רגל|מקום מוצא ועיר|מקום יעד ועיר, בלי שום מילה נוספת. אם חסר מוצא או יעד, בקש אותם.
 אם שואלים איך לנסוע באוטובוס או ברכבת, החזר רק שורה אחת בצורה BUS|מקום מוצא ועיר|מקום יעד ועיר, בלי שום מילה נוספת. אם חסר מוצא או יעד, בקש לשאול שוב ולומר מאיפה ולאן.`;
 
@@ -25,7 +26,7 @@ const SYSTEM = `אתה בשם אדיב, עוזר בקו טלפון. דבר תמ�
 const MODELS = [...new Set([MODEL, 'gemini-flash-latest', 'gemini-3.6-flash', 'gemini-flash-lite-latest'])];
 
 // כותרות חדשות מהזנות RSS. אפשר להוסיף כתובות ב-NEWS_FEEDS, מופרדות בפסיקים
-const FEEDS = (process.env.NEWS_FEEDS || 'https://www.emess.co.il/feed,https://www.now14.co.il/feed/,https://a.kikar.co.il/v1/rss/articles/latest/rss2,https://rcs.mako.co.il/rss/news-israel.xml,https://www.jdn.co.il/feed/,https://www.bhol.co.il/rss,https://www.ynet.co.il/Integration/StoryRss2.xml,https://rss.walla.co.il/feed/1?type=main,https://www.israelhayom.co.il/rss.xml,https://www.srugim.co.il/feed,https://www.inn.co.il/Rss.aspx?act=0.1').split(',');
+const FEEDS = (process.env.NEWS_FEEDS || 'https://www.emess.co.il/feed,https://a.kikar.co.il/v1/rss/articles/latest/rss2,https://rcs.mako.co.il/rss/news-israel.xml,https://www.jdn.co.il/feed/,https://www.ynet.co.il/Integration/StoryRss2.xml,https://rss.walla.co.il/feed/1?type=main,https://www.srugim.co.il/feed').split(',');
 let news = { at: 0, text: '' };
 
 async function refreshNews() {
@@ -76,6 +77,24 @@ async function weather() {
   }
 }
 
+// חישוב לפי שעות זמניות כמנהג הספרדים, מהנץ עד השקיעה. זה חישוב ולא לוח מודפס
+function sephardiTimes(sunriseIso, sunsetIso) {
+  const rise = Date.parse(sunriseIso);
+  const set = Date.parse(sunsetIso);
+  const hour = (set - rise) / 12;
+  const min = hour / 60;
+  const at = t => new Date(t).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+  const alot = rise - 72 * min;
+  const hourMGA = (set + 72 * min - alot) / 12;
+  return [
+    ['עלות השחר', alot], ['הנץ החמה', rise],
+    ['סוף זמן קריאת שמע מגן אברהם', alot + 3 * hourMGA], ['סוף זמן קריאת שמע גרא', rise + 3 * hour],
+    ['סוף זמן תפילה גרא', rise + 4 * hour], ['חצות', rise + 6 * hour],
+    ['מנחה גדולה', rise + 6.5 * hour], ['מנחה קטנה', rise + 9.5 * hour],
+    ['שקיעה', set], ['צאת הכוכבים', set + 13.5 * min], ['צאת הכוכבים לרבנו תם', set + 72 * min]
+  ].map(([name, t]) => `${name} ${at(t)}`);
+}
+
 async function calendar() {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
   const get = async (url) => {
@@ -89,11 +108,12 @@ async function calendar() {
       get(`https://www.hebcal.com/zmanim?cfg=json&geonameid=${GEO}&date=${today}`),
       get(`https://www.hebcal.com/shabbat?cfg=json&geonameid=${GEO}&b=${CANDLES}&M=on`)
     ]);
-    const clock = iso => String(iso).slice(11, 16);
-    const names = { alotHaShachar: 'עלות השחר', sunrise: 'הנץ החמה', sofZmanShmaMGA: 'סוף זמן קריאת שמע מגן אברהם', sofZmanShma: 'סוף זמן קריאת שמע גרא', sofZmanTfilla: 'סוף זמן תפילה גרא', chatzot: 'חצות', minchaGedola: 'מנחה גדולה', sunset: 'שקיעה', tzeit7083deg: 'צאת הכוכבים שלושה כוכבים בינוניים', tzeit85deg: 'צאת הכוכבים שלושה כוכבים קטנים', tzeit72min: 'צאת הכוכבים לרבנו תם' };
-    const times = Object.entries(names).filter(([k]) => zmanim.times?.[k]).map(([k, n]) => `${n} ${clock(zmanim.times[k])}`);
+    const daf = await get(`https://www.hebcal.com/hebcal?cfg=json&v=1&F=on&start=${today}&end=${today}`)
+      .then(j => j.items?.find(i => i.category === 'dafyomi')?.hebrew)
+      .catch(() => '');
+    const times = sephardiTimes(zmanim.times.sunrise, zmanim.times.sunset);
     const items = (shabbat.items || []).map(i => `${i.hebrew || i.title} ${i.date}`);
-    return `התאריך העברי היום: ${date.hebrew}\nזמני היום: ${times.join(', ')}\nהשבת הקרובה: ${items.join(' | ')}`;
+    return `התאריך העברי היום: ${date.hebrew}\n${daf ? `הדף היומי היום: ${daf}\n` : ''}זמני היום: ${times.join(', ')}\nהשבת הקרובה: ${items.join(' | ')}`;
   } catch (err) {
     console.error('calendar', err.message);
     return '';
@@ -152,7 +172,7 @@ async function route(mode, fromText, toText) {
 async function askGemini(contents) {
   let lastError;
   const cal = await calendar();
-  const calNote = cal ? `\n\nבשאלות על זמנים, שבת, פרשה ותאריך עברי ענה רק לפי הנתונים האלה, וציין שהם לעיר אשדוד:\n${cal}` : '';
+  const calNote = cal ? `\n\nבשאלות על זמנים, שבת, פרשה, דף יומי ותאריך עברי ענה רק לפי הנתונים האלה, וציין שהם חישוב לפי השיטה הספרדית לעיר אשדוד ושכדאי להשוות ללוח:\n${cal}` : '';
   const forecast = await weather();
   const weatherNote = forecast ? `\n\nבשאלות על מזג אוויר ענה לפי התחזית הזו, וציין שהיא לאשדוד:\n${forecast}` : '';
   const latest = headlines() && shuffled(headlines());
