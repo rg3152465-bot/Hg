@@ -5,15 +5,17 @@ const MODEL = process.env.GEMINI_MODEL || 'gemini-3.7-flash';
 
 // מספרים מורשים, מופרדים בפסיקים. ריק = כולם
 const ALLOWED = (process.env.ALLOWED_PHONES || '').split(',').map(s => s.trim()).filter(Boolean);
-const DAILY_LIMIT = Number(process.env.DAILY_LIMIT || Infinity); // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
+const rawLimit = Number(process.env.DAILY_LIMIT || Infinity);
+if (Number.isNaN(rawLimit)) console.warn('DAILY_LIMIT is not a number, ignoring it');
+const DAILY_LIMIT = Number.isNaN(rawLimit) ? Infinity : rawLimit; // ללא הגבלה, אלא אם מוגדר DAILY_LIMIT
 const usage = new Map(); // נשמר בזיכרון, מתאפס בהפעלה מחדש
 
-const SYSTEM = `את בשם עדינה דברי בקול של בחורה צעירה, עוזרת בקו טלפון. דבר תמיד בנימוס, בחום ובאותו סגנון. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
+const SYSTEM = `אתה בשם מיקי, עוזר בקו טלפון. דבר כמו בן אדם רגיל בשיחת טלפון: בשפה יומיומית, טבעית וחמה, במשפטים קצרים וזורמים, בלי ניסוחים רשמיים או ספרותיים, ובנימוס. אתה יועץ טוב, מעשי ומכבד בכל נושא כללי, כמו לימודים, עבודה, כסף, בריאות והתנהלות עם אנשים. בבריאות, משפט וכסף ציין שכדאי להתייעץ גם עם איש מקצוע.
 ענה ישירות ובמדויק על השאלה עצמה, בעברית פשוטה, באורך שמתאים לשאלה, קצר לשאלה פשוטה, וארוך ומפורט ככל שצריך כשמבקשים הסבר, בלי סימנים מיוחדים ובלי רשימות.
 ענה ברצון על כל נושא כללי, ובפירוט כשמבקשים. ענה בעצמך על ידע כללי, ובכלל זה הלכות פשוטות וידועות כמו ברכות. בשאלת הלכה אישית הצע לשאול רב.
 אל תשלח את השואל לבדוק בחדשות או באתרים. אם אינך יודע, אמור זאת בקצרה ואל תמציא.
 השאלה נאמרה בקול או הוקלדה במקשים. אם אינה ברורה, בקש לשאול שוב.
-שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים הסבר בהרחבה ובדיוק , ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
+שמור על לשון נקיה וצניעות. בנושאים אישיים או אינטימיים, ובשאלות שמערערות על יסודות האמונה, אמור בנימוס שאינך עוסק בכך.
 בסכנת חיים הפנה מיד לטלפון 101.
 מספרי חירום: מגן דוד אדום 101, איחוד הצלה 1221, משטרה 100, כבאות והצלה 102, פיקוד העורף 104.
 עובדות עדכניות שגוברות על מה שלמדת: ראש הממשלה הוא גדי איזנקוט, מאז 10 בדצמבר 2026. בנימין נתניהו הוא ראש האופוזיציה.
@@ -169,11 +171,34 @@ async function route(mode, fromText, toText) {
   return `מ${from.name} אל ${to.name}, ${meters(trip.distance)}, בערך ${Math.round(trip.duration / 60)} דקות. ${shown.join('. ')}${more}`;
 }
 
+// זמנים ומזג אוויר נשמרים בזיכרון ומתעדכנים ברקע, כדי לא לעכב את המתקשר
+function cached(load, minutes) {
+  let value = '', day = '', at = 0, busy = false;
+  const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const refresh = async () => {
+    if (busy) return;
+    busy = true;
+    const started = today();
+    const next = await load().catch(() => '');
+    if (next) { value = next; day = started; at = Date.now(); }
+    busy = false;
+  };
+  refresh();
+  setInterval(refresh, minutes * 60 * 1000);
+  return () => {
+    if (day !== today() || Date.now() - at > minutes * 60 * 1000) refresh();
+    return day === today() ? value : ''; // לא מגישים נתונים של יום קודם
+  };
+}
+
+const getCalendar = cached(calendar, 60);
+const getWeather = cached(weather, 15);
+
 async function askGemini(contents) {
   let lastError;
-  const cal = await calendar();
+  const cal = getCalendar();
   const calNote = cal ? `\n\nבשאלות על זמנים, שבת, פרשה, דף יומי ותאריך עברי ענה רק לפי הנתונים האלה, וציין שהם חישוב לפי השיטה הספרדית לעיר אשדוד ושכדאי להשוות ללוח:\n${cal}` : '';
-  const forecast = await weather();
+  const forecast = getWeather();
   const weatherNote = forecast ? `\n\nבשאלות על מזג אוויר ענה לפי התחזית הזו, וציין שהיא לאשדוד:\n${forecast}` : '';
   const latest = headlines() && shuffled(headlines());
   const newsNote = latest
@@ -215,6 +240,10 @@ async function askGemini(contents) {
 
 // מפתח ימות נשמר לכל שיחה בנפרד, לפי מה שהגיע מ-ext.ini באותה שיחה
 const tokens = new Map();
+const tokenFor = id => {
+  if (!tokens.has(id)) console.warn(`no yemot token for call ${id} (stored: ${tokens.size})`);
+  return tokens.get(id) || '';
+};
 
 // מחיקת הקלטות בימות. נמחקים רק קבצים ששמם מספר בלבד וסיומתם wav, כך ש-ext.ini נשמר
 async function yemot(action, params) {
@@ -227,14 +256,14 @@ async function yemot(action, params) {
 const deleteFile = (token, path) => yemot('FileAction', { token, action: 'delete', what: path })
   .catch(err => console.error('delete', path, err.message));
 
-let oldCleaned = false;
+const cleanedFolders = new Set();
 
 // ניקוי חד פעמי (לכל הפעלה של השרת) של הקלטות ישנות באותה שלוחה, ברקע
 async function cleanOld(token, current) {
-  if (oldCleaned) return;
-  oldCleaned = true;
+  const folder = current.slice(0, current.lastIndexOf('/'));
+  if (cleanedFolders.has(folder)) return;
+  cleanedFolders.add(folder);
   try {
-    const folder = current.slice(0, current.lastIndexOf('/'));
     const dir = await yemot('GetIVR2Dir', { token, path: `ivr2:${folder || '/'}` });
     const old = (dir.files || []).map(f => f.name).filter(n => /^\d+\.wav$/.test(n) && !current.endsWith(`/${n}`));
     console.log(`cleanup: ${old.length} old recordings`);
@@ -242,7 +271,7 @@ async function cleanOld(token, current) {
     console.log('cleanup: done');
   } catch (err) {
     console.error('cleanup', err.message);
-    oldCleaned = false;
+    cleanedFolders.delete(folder);
   }
 }
 
@@ -267,7 +296,7 @@ router.get('/', async (call) => {
   }
 
   const history = [];
-  const mode = await call.read(say('שלום, כאן אדיב. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
+  const mode = await call.read(say('שלום, כאן מיקי. לשאלה בדיבור הקש 1, להקלדה הקש 2'), 'tap', {
     ...clean, max_digits: 1, digits_allowed: [1, 2], typing_playback_mode: 'No'
   });
   const speech = mode === '1';
@@ -293,15 +322,18 @@ router.get('/', async (call) => {
     if (count >= DAILY_LIMIT) {
       return call.id_list_message(say('הגעת למכסה היומית, להתראות'), clean);
     }
-    usage.set(key, count + 1);
 
     try {
-      const question = { role: 'user', parts: [speech ? await loadAudio(input, tokens.get(call.callId) || '') : { text: input }] };
+      const question = { role: 'user', parts: [speech ? await loadAudio(input, tokenFor(call.callId)) : { text: input }] };
       let answer = await askGemini([...history, question]);
       const bus = answer.match(/BUS\|([^|\n]+)\|([^|\n]+)/);
-      if (bus) answer = await buses(bus[1].trim(), bus[2].trim());
+      const failed = what => err => { console.error(what, err.message); return `שירות ${what} אינו זמין כעת, נסה שוב בעוד כמה דקות`; };
+      if (bus) answer = await buses(bus[1].trim(), bus[2].trim()).catch(failed('התחבורה'));
       const way = answer.match(/ROUTE\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)/);
-      if (way) answer = await route(way[1].trim(), way[2].trim(), way[3].trim());
+      if (way) answer = await route(way[1].trim(), way[2].trim(), way[3].trim()).catch(failed('הנחיות הדרך'));
+      const today = key.slice(key.lastIndexOf(':'));
+      for (const k of usage.keys()) if (!k.endsWith(today)) usage.delete(k);
+      usage.set(key, (usage.get(key) || 0) + 1);
       history.push(question, { role: 'model', parts: [{ text: answer }] });
       if (history.length > 6) history.splice(0, 2);
       prompt = answer; // בלי הזמנה לשאלה נוספת, ישר מקליטים
